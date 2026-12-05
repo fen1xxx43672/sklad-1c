@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Микрофон нужен для голосового запроса остатков.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Распознавание речи определяет адрес ячейки из голосовой команды.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Камера нужна для считывания QR-кода товара при отборе.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Приложение подключается к тестовому серверу склада на Mac в локальной сети.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+        <key>NSExceptionDomains</key>
+        <dict>
+            <key>192.168.50.193</key>
+            <dict>
+                <key>NSExceptionAllowsInsecureHTTPLoads</key>
+                <true/>
+            </dict>
+        </dict>
+    </dict>
+</dict>
+</plist>

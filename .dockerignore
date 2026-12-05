@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!health_server.py
+!operator.html
+!qr-correct.png
+!qr-wrong.png
+!data/
+!data/**

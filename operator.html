@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Оператор склада</title>
+<style>
+:root { color-scheme: light; font-family: system-ui, sans-serif; color: #28231a; background: #f5f0e6; }
+body { margin: 0 auto; max-width: 1080px; padding: 1.5rem; }
+section { margin: 1rem 0; padding: 1.25rem; background: white; border-radius: 12px; }
+h1, h2, h3 { margin-top: 0; }
+button, select, input { font: inherit; padding: .5rem; }
+.cells { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: .45rem; }
+.cell { border: 1px solid #c0b5a0; background: #f5f0e6; border-radius: 6px; cursor: pointer; }
+.cell.occupied { background: #ffda70; }
+.cell.selected { outline: 2px solid #70500b; }
+.zone { margin-top: 1rem; }
+table { border-collapse: collapse; width: 100%; }
+td, th { text-align: left; padding: .5rem; border-bottom: 1px solid #ded4bf; }
+.labels { display: flex; flex-wrap: wrap; gap: 1rem; }
+figure { margin: 0; }
+</style>
+<h1>Оператор склада</h1>
+<section aria-label="Управление заданиями">
+    <p id="status" role="status">Загрузка…</p>
+    <label>Операция
+        <select id="operation">
+            <option value="place">Размещение</option>
+            <option value="move">Перемещение</option>
+            <option value="pick">Отбор</option>
+        </select>
+    </label>
+    <label>Товар <select id="product"></select></label>
+    <label id="source-label">Откуда <select id="source"></select></label>
+    <label id="destination-label">Куда <select id="destination"></select></label>
+    <label>Количество <input id="quantity" type="number" min="1" max="1000000" step="1" value="1"></label>
+    <button id="create" disabled>Создать задание</button>
+    <p id="availability"></p>
+    <p id="create-error" role="status"></p>
+</section>
+<section>
+    <h2>Карта склада</h2>
+    <label>Поиск товара <input id="query" type="search" placeholder="Например, рис или SKU-0001"></label>
+    <p>Жёлтые ячейки заняты. Светлые ячейки пусты.</p>
+    <div id="map"></div>
+    <div id="cell-details">Выбери ячейку, чтобы посмотреть товары.</div>
+</section>
+<section>
+    <h2>Журнал подтверждений</h2>
+    <p id="journal-empty">Записей пока нет.</p>
+    <table><thead><tr><th>Время</th><th>Операция</th><th>Откуда</th><th>Куда</th><th>Кол-во</th></tr></thead>
+    <tbody id="journal"></tbody></table>
+</section>
+<section>
+    <h2>Тестовые QR для отбора</h2>
+    <div class="labels">
+        <figure><img width="180" height="180" src="/qr-wrong.png" alt="QR чужого товара"><figcaption>Чужой товар</figcaption></figure>
+        <figure><img width="180" height="180" src="/qr-correct.png" alt="QR товара из задания"><figcaption>Товар из задания</figcaption></figure>
+    </div>
+</section>
+<script>
+const status = document.querySelector('#status');
+const create = document.querySelector('#create');
+const query = document.querySelector('#query');
+const details = document.querySelector('#cell-details');
+const map = document.querySelector('#map');
+const journal = document.querySelector('#journal');
+let cells = [];
+let selected = null;
+let snapshot = '';
+let creating = false;
+let currentTask = null;
+const operation = document.querySelector('#operation');
+const product = document.querySelector('#product');
+const source = document.querySelector('#source');
+const destination = document.querySelector('#destination');
+const quantity = document.querySelector('#quantity');
+
+function toggleAddresses() {
+    document.querySelector('#source-label').hidden = operation.value === 'place';
+    document.querySelector('#destination-label').hidden = operation.value === 'pick';
+}
+
+function populate(select, values) {
+    if (select.options.length) return;
+    for (const [value, label] of values) select.add(new Option(label, value));
+}
+function updateAvailability() {
+    const removing = operation.value !== 'place';
+    const item = cells.find(cell => cell.address === source.value)?.items.find(item => item.product_id === product.value);
+    const available = item?.quantity ?? 0;
+    document.querySelector('#availability').textContent = removing ? 'Доступно в исходной ячейке: ' + available + ' ед.' : '';
+    create.disabled = !currentTask || creating || currentTask.state === 'pending' || !quantity.checkValidity() ||
+        !product.value || (removing && quantity.valueAsNumber > available) ||
+        (operation.value === 'move' && source.value === destination.value);
+}
+operation.onchange = () => { toggleAddresses(); updateAvailability(); };
+for (const field of [source, destination, product, quantity]) field.addEventListener('input', updateAvailability);
+toggleAddresses();
+
+function element(tag, value) {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    return node;
+}
+
+function renderMap() {
+    const term = query.value.trim().toLowerCase();
+    const filtered = cells.filter(cell => !term || cell.items.some(item =>
+        item.product.toLowerCase().includes(term) || item.sku.toLowerCase().includes(term)));
+    map.replaceChildren();
+    for (const zone of new Set(filtered.map(cell => cell.zone))) {
+        const heading = element('h3', 'Зона ' + zone);
+        heading.className = 'zone';
+        const grid = document.createElement('div');
+        grid.className = 'cells';
+        for (const cell of filtered.filter(cell => cell.zone === zone)) {
+            const total = cell.items.reduce((sum, item) => sum + item.quantity, 0);
+            const button = element('button', cell.address + ' · ' + total);
+            button.className = 'cell' + (total ? ' occupied' : '') + (selected === cell.address ? ' selected' : '');
+            button.setAttribute('aria-pressed', String(selected === cell.address));
+            button.onclick = () => { selected = cell.address; renderMap(); };
+            grid.append(button);
+        }
+        map.append(heading, grid);
+    }
+    if (!filtered.length) map.append(element('p', 'Ячейки с таким товаром не найдены.'));
+    const cell = cells.find(item => item.address === selected);
+    details.replaceChildren();
+    if (cell) {
+        details.append(element('h3', cell.address));
+        for (const item of cell.items) {
+            details.append(element('p', item.product + ' (' + item.sku + ') — ' + item.quantity));
+        }
+        if (!cell.items.length) details.append(element('p', 'Ячейка пуста.'));
+    } else {
+        details.append(element('p', 'Выбери ячейку, чтобы посмотреть товары.'));
+    }
+}
+
+async function refresh() {
+    try {
+        const responses = await Promise.all([fetch('/task'), fetch('/warehouse')]);
+        if (responses.some(response => !response.ok)) throw new Error('HTTP');
+        const [task, warehouse] = await Promise.all(responses.map(response => response.json()));
+        const states = {absent: 'Задание ещё не создано', pending: 'Ожидает кладовщика', completed: 'Выполнено'};
+        status.textContent = states[task.state] + (task.title ? ' — ' + task.title : '') +
+            '. А-1-1: ' + task.stock + ' ед. · А-1-2: ' + task.other_stock + ' ед.';
+        currentTask = task;
+        populate(product, warehouse.products.map(item => [item.id, item.name + ' · ' + item.sku]));
+        const addresses = warehouse.cells.map(cell => [cell.address, cell.address]);
+        populate(source, addresses);
+        populate(destination, addresses);
+        const serialized = JSON.stringify(warehouse);
+        cells = warehouse.cells;
+        updateAvailability();
+        if (serialized === snapshot) return;
+        snapshot = serialized;
+        renderMap();
+        journal.replaceChildren(...warehouse.journal.map(entry => {
+            const row = document.createElement('tr');
+            for (const value of [entry.time, entry.operation, entry.source ?? '—', entry.destination ?? '—', entry.quantity]) {
+                row.append(element('td', value));
+            }
+            return row;
+        }));
+        document.querySelector('#journal-empty').hidden = warehouse.journal.length > 0;
+    } catch {
+        currentTask = null;
+        status.textContent = 'Сервер недоступен. Повторяем подключение…';
+        create.disabled = true;
+    }
+}
+
+query.oninput = renderMap;
+create.onclick = async () => {
+    creating = true;
+    create.disabled = true;
+    const message = document.querySelector('#create-error');
+    message.textContent = '';
+    try {
+        if (!quantity.reportValidity()) return;
+        const response = await fetch('/task/create', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({operation: operation.value, product_id: product.value,
+                source: source.value, destination: destination.value, quantity: quantity.valueAsNumber})
+        });
+        if (!response.ok) message.textContent = (await response.json()).error || 'Задание не создано.';
+    } catch {
+        message.textContent = 'Запрос не завершился. Проверь статус задания.';
+    } finally {
+        creating = false;
+        await refresh();
+    }
+};
+refresh();
+setInterval(refresh, 1500);
+</script>
+</html>
